@@ -258,3 +258,58 @@ def test_miss_claims_are_refunded_only_within_promised_contrast(world):
     f1.receive(led1, scope, upto_seq=4, t=10.0)
     f1.claim(led1, scope, 1, "miss", "薄い傷", t=20.0, contrast=0.12)
     assert make_inspection_bill(led1, f1.ledger, scope, keys).refund_total == 1000
+
+
+# ---- 申し立て・受け取りの端の場合（2026-12-28 に足した） ----
+def test_claim_exactly_at_window_end_is_accepted_but_one_second_later_is_not(world):
+    cell, factory, keys, scope, led = world
+    factory.receive(led, scope, upto_seq=5, t=10.0)
+    factory.claim(led, scope, 1, "miss", "ちょうど期限", t=10.0 + scope.claim_window_s)
+    factory.claim(led, scope, 2, "overkill", "期限の 1 秒後", t=10.0 + scope.claim_window_s + 1.0)
+    bill = make_inspection_bill(led, factory.ledger, scope, keys)
+    assert len(bill.claims_accepted) == 1 and bill.refund_total == scope.refund_per_miss
+    assert bill.rejected_by == {"window": 1}
+
+
+def test_claim_pointing_at_a_wrong_or_changed_line_is_not_found(world):
+    cell, factory, keys, scope, led = world
+    factory.receive(led, scope, upto_seq=5, t=10.0)
+    c = factory.claim(led, scope, 1, "miss", "指す行のハッシュを変える", t=20.0)
+    c.data["entry_hash"] = "00" * 32  # 署名つきの行は書き換えられないので、別の行を指す申し立てを新しく作り直す
+    factory.ledger.entries.pop()
+    factory.ledger.append(factory.identity, "claim", {**c.data}, t=20.0)
+    factory.claim(led, scope, 0, "miss", "台帳の先頭（使用範囲書の行）を指す", t=21.0)  # 検査の行ではない
+    bill = make_inspection_bill(led, factory.ledger, scope, keys)
+    assert bill.refund_total == 0 and len(bill.claims_accepted) == 0
+    assert bill.rejected_by == {"not_found": 2}
+
+
+def test_unknown_claim_kind_is_refused_before_anything_is_written(world):
+    cell, factory, keys, scope, led = world
+    before = len(factory.ledger.entries)
+    with pytest.raises(ValueError):
+        factory.claim(led, scope, 1, "late", "知らない種類")
+    assert len(factory.ledger.entries) == before
+
+
+def test_receive_range_must_continue_from_the_last_receipt(world):
+    cell, factory, keys, scope, led = world
+    factory.receive(led, scope, upto_seq=3, t=10.0)
+    assert factory.received_upto(scope.cell_id, scope.fingerprint()) == 3
+    with pytest.raises(ValueError):  # もう受け取った所まで（戻る）
+        factory.receive(led, scope, upto_seq=3, t=11.0)
+    with pytest.raises(ValueError):  # 台帳にない行まで（進みすぎ）
+        factory.receive(led, scope, upto_seq=len(led.entries), t=11.0)
+    factory.receive(led, scope, upto_seq=5, t=12.0)  # 続きなら受け取れる
+    r = factory.ledger.entries[-1].data
+    assert (r["from_seq"], r["to_seq"]) == (4, 5)
+    bill = make_inspection_bill(led, factory.ledger, scope, keys)
+    assert bill.count("counted") == 3 and bill.count("not_received") == 0
+
+
+def test_receive_refuses_a_ledger_started_under_another_scope(world):
+    cell, factory, keys, scope, led = world
+    other = UsageScope(cell.robot_id, TH, price_per_inspection=999, refund_per_miss=1000, refund_per_overkill=100)
+    with pytest.raises(LedgerInvalid):
+        factory.receive(led, other, upto_seq=5, t=10.0)
+    assert factory.received_upto(scope.cell_id, scope.fingerprint()) == 0
