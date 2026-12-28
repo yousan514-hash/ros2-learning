@@ -87,3 +87,76 @@ def test_ledger_entry_to_envelope_and_event(robot):
     assert data_hash == "0x" + P.keccak256(P.entry_bytes(e)).hex()
     e.data["verdict"] = "NG"  # 封筒を作ったあとで台帳の行を書き換える → 照らし合わせで見抜ける
     assert P.verify_envelope(env, P.entry_bytes(e), robot.public_key_hex)
+
+
+# ---- 端の場合（封筒・イベント・請求のイベント）----
+def _env(robot, data=b"row"):
+    return P.make_envelope(data, robot, "2026-02-02T02:40:00.250Z")
+
+
+def test_envelope_missing_fields_and_wrong_schema(robot):
+    env = _env(robot)
+    assert P.verify_envelope({}, b"row") == ["封筒の欄が足りない"]
+    assert P.verify_envelope(None, b"row") == ["封筒の欄が足りない"]
+    cut = {**env, "proof": {k: v for k, v in env["proof"].items() if k != "signatureHex"}}
+    assert P.verify_envelope(cut, b"row") == ["封筒の欄が足りない"]
+    assert any("形式" in p for p in P.verify_envelope({**env, "schema": "x@0"}, b"row"))
+
+
+def test_envelope_untrusted_key_and_unknown_algorithm(robot):
+    env = _env(robot)
+    other = RobotIdentity.generate()
+    # 署名そのものは正しいが、登録された鍵ではない
+    assert P.verify_envelope(env, b"row") == []
+    assert any("登録された鍵" in p for p in P.verify_envelope(env, b"row", other.public_key_hex))
+    sr = {**env, "proof": {**env["proof"], "algorithm": "sr25519"}}
+    assert any("sr25519" in p for p in P.verify_envelope(sr, b"row"))
+    odd = {**env, "proof": {**env["proof"], "algorithm": "rsa"}}
+    assert any("知らない署名の方式" in p for p in P.verify_envelope(odd, b"row"))
+
+
+def test_envelope_header_change_breaks_signature_and_cid_is_optional(robot):
+    env = _env(robot)
+    moved = {**env, "header": {**env["header"], "robotId": "someone-else"}}
+    assert any("署名" in p for p in P.verify_envelope(moved, b"row"))
+    late = {**env, "header": {**env["header"], "createdAt": "2026-02-03T00:00:00.000Z"}}
+    assert any("署名" in p for p in P.verify_envelope(late, b"row"))
+    # CID なしの封筒でも、SHA-256 と署名で確かめられる。CID が入っていて合わなければ見抜く
+    nocid = P.make_envelope(b"row", robot, "2026-02-02T02:40:00.250Z", with_cid=False)
+    assert nocid["payload"]["dataCid"] == "" and P.verify_envelope(nocid, b"row") == []
+    wrong = {**env, "payload": {**env["payload"], "dataCid": P.cid_v1_raw(b"other")}}
+    assert any("CID" in p for p in P.verify_envelope(wrong, b"row"))
+
+
+def test_validate_event_boundaries():
+    ok = P.make_event(P.EVENT_ACTIVITY, 0, 1, None)  # value 0・timestamp 1・raw なしは通る
+    assert P.validate_event(ok, now=1) == ([], None)  # now と同じ時刻は未来ではない
+    assert P.validate_event({**ok, "timestamp": 2}, now=1)[0]
+    assert P.validate_event({**ok, "timestamp": 0})[0]
+    assert P.validate_event({**ok, "value": True})[0]  # bool は整数として扱わない
+    assert P.validate_event({**ok, "machine_id": -1})[0]
+    assert P.validate_event({**ok, "trust_level": 3})[0]
+    on_chain = {**ok, "trust_level": P.TRUST_ON_CHAIN, "source_tx_hash": "0xabc"}
+    assert P.validate_event(on_chain)[0] == []
+    full = {**ok, "metadata_hex": "0x" + "00" * P.METADATA_MAX_BYTES}
+    assert P.validate_event(full)[0] == []
+    assert P.validate_event({**full, "metadata_hex": "0x" + "00" * (P.METADATA_MAX_BYTES + 1)})[0]
+    assert P.validate_event({**ok, "raw_data_hex": "0xzz"})[0]
+    for cur in ("JP", "JPY", "A" * 10, "A" * 11, "jpy"):
+        rev = P.make_event(P.EVENT_REVENUE, 1, 1, None, currency=cur)
+        assert bool(P.validate_event(rev)[0]) == (cur in ("JP", "A" * 11, "jpy")), cur
+
+
+def test_bill_event_is_revenue_in_jpy_and_clamps_negative_amount():
+    summary = {"amount": 1200, "counted": 12}
+    ev = P.bill_event(summary, "scopefp", "cellhead", "factoryhead", 1770000000.9)
+    problems, data_hash = P.validate_event(ev)
+    assert problems == [] and ev["event_type"] == P.EVENT_REVENUE
+    assert ev["value"] == 1200 and ev["currency"] == "JPY" and ev["timestamp"] == 1770000000
+    assert data_hash is not None
+    # 同じ入力なら同じ dataHash、請求の内訳が1つ違えば別の dataHash
+    again = P.bill_event(summary, "scopefp", "cellhead", "factoryhead", 1770000005)
+    assert P.validate_event(again)[1] == data_hash
+    other = P.bill_event({**summary, "counted": 11}, "scopefp", "cellhead", "factoryhead", 1770000000)
+    assert P.validate_event(other)[1] != data_hash
+    assert P.bill_event({"amount": -5}, "s", "c", "f", 1770000000)["value"] == 0
