@@ -542,7 +542,7 @@ Isaac Sim 162 枚の保留 30 枚のうち 13 枚は、濃い汚れ 9・打痕 4
 
 ### やったこと
 - `src/robot_ledger/test/test_inspection_edges.py` を足した（コードは変えていない）。`is_in_range` の前方一致の境、`thresholds_version` の安定、`inspection_record` の不正入力（小文字の判定・SHA-256 の桁と大文字・範囲外の OK/NG）、約束の濃さの端（1.0 は可、0 と 1.01 は不可）、人に回す面が優先、`route_by_scope` が元を書き換えない、鍵の一覧の保存と読み直し
-- 実行: `python -m pytest src/robot_ledger/test` 50 件すべて合格（新しい分 22 件を含む）
+- 実行: `python -m pytest src/robot_ledger/test` 50 件すべて合格（新しい分 17 件を含む）
 
 ### 詰まったことと直し方
 - 詰まりなし。既存のテストと重ならないよう、先に既存の 15 件を読んで穴を探した
