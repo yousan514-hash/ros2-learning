@@ -19,7 +19,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import MISSING, asdict, dataclass, field, fields
 from fnmatch import fnmatchcase
 from pathlib import Path
 
@@ -129,8 +129,18 @@ class UsageScope:
     @classmethod
     def from_dict(cls, d: dict) -> UsageScope:
         """保存した使用範囲書を読む。指紋が書いてあれば、中身から計算し直した指紋と合うか確かめる。"""
+        if not isinstance(d, dict):
+            raise LedgerInvalid([f"使用範囲書は欄の名前と値の組（dict）で書く: {type(d).__name__}"])
         d = dict(d)
         fp = d.pop("fingerprint", None)
+        known = {f.name for f in fields(cls)}
+        unknown = sorted(set(d) - known)
+        if unknown:
+            raise LedgerInvalid([f"使用範囲書に知らない欄がある（綴りの間違いか、新しい版のファイル）: {', '.join(unknown)}"])
+        required = {f.name for f in fields(cls) if f.default is MISSING and f.default_factory is MISSING}
+        missing = sorted(required - set(d))
+        if missing:
+            raise LedgerInvalid([f"使用範囲書に必要な欄がない: {', '.join(missing)}"])
         scope = cls(**d)
         if fp is not None and fp != scope.fingerprint():
             raise LedgerInvalid(["使用範囲書のファイルの中身と、書いてある指紋が合わない（書き換えられた）"])
