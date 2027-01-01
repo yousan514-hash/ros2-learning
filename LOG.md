@@ -534,3 +534,20 @@ Isaac Sim 162 枚の保留 30 枚のうち 13 枚は、濃い汚れ 9・打痕 4
 - 瞳: calib で k を決め、verify で 1 回だけ確かめる（`out/scope/` を読む形に `guarantee_threshold.py` を広げる）
 - 直した撮り方で、先端の面・ナットの横も不良 54 枚ずつ撮り、範囲に入れるかを瞳と決める。正解の四角は欠陥の点をカメラに写して自分で計算する
 - 1 月の実物の答え合わせで、穴あき板（黒い紙に穴）と「平らな面を正面」の持ち方を試す
+
+## 2027-01-01 — 使用範囲書の金額・期限の欄を、作る時点で検証するようにした（巡回）
+
+### ねらい
+ロボット → AI → 署名つきの記録 → 請求の線のうち、請求の入口（使用範囲書）の穴をふさぐ。`UsageScope` は面の型と濃さは検証していたが、金額と期限は何でも通していた。負の金額だと減額が足し算になり、請求額がごまかせる。
+
+### やったこと
+- `UsageScope.__post_init__` に、`price_per_inspection`・`refund_per_miss`・`refund_per_overkill` は 0 以上の整数（真偽値・小数・文字列・None は断る）、`claim_window_s` は 0 秒以上（負・NaN は断る）を足した
+- `test/test_scope_validation.py` を足した（23 件）
+
+### 結果
+- `python -m pytest src/robot_ledger` 53 件すべて合格（前は 33 件）。`dual_arm_inspection` のテストは、この環境に依存が入っておらず動かしていない
+- 呼び出し元（`inspection_recorder_node.py`・`tools/inspection_ledger_demo.py`）は整数を渡しているので影響なし。指紋は変わらない
+
+### 詰まったこと
+- `claim_window_s` が None のとき `not None >= 0` は ValueError でなく TypeError になる。テストは両方を許す形にした
+- `bool` は `int` の一種なので、`isinstance(v, bool)` を先に見て断った

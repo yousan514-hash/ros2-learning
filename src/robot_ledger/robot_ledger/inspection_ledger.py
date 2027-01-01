@@ -106,6 +106,13 @@ class UsageScope:
     basis: str = ""                                       # 根拠（どの評価から決めたか）
 
     def __post_init__(self):
+        # お金と期限の欄: 負の値は請求額や減額の向きを逆にしてしまう（減額が「足し算」になる）ので、作る時点で断る
+        for name in ("price_per_inspection", "refund_per_miss", "refund_per_overkill"):
+            v = getattr(self, name)
+            if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+                raise ValueError(f"{name} は 0 以上の整数（円）: {v!r}")
+        if isinstance(self.claim_window_s, bool) or not self.claim_window_s >= 0:
+            raise ValueError(f"claim_window_s は 0 秒以上: {self.claim_window_s!r}")
         for pat in self.auto_faces + self.human_faces:
             if "/" not in pat:
                 raise ValueError(f"面は「部品/面」の型で書く（例 bolt_*/head_end）: {pat}")
