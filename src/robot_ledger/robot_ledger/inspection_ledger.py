@@ -162,6 +162,8 @@ def route_by_scope(record: dict, scope: UsageScope) -> dict:
     """
     if not record["in_range"] or scope.face_mode(record["part"], record["face"]) == "auto":
         return record
+    if record.get("reason") == "scope:face":  # もう振り分け済み。2 回通しても影の判定を HOLD で上書きしない
+        return record
     return {**record, "verdict": "HOLD", "reason": "scope:face",
             "ai_verdict": record["verdict"], "ai_reason": record["reason"]}
 
